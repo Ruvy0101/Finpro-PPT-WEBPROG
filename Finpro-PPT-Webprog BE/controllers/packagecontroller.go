@@ -210,3 +210,89 @@ func DeletePackage(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"message": "Paket berhasil dihapus permanen!"})
 }
+
+func AdminUpdatePackageStatus(c *gin.Context) {
+	packageID := c.Param("id") // Menangkap resi seperti TIKI-DPS-006
+
+	var input struct {
+		Status string `json:"status"`
+	}
+
+	// Baca payload dari Frontend
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Payload tidak valid"})
+		return
+	}
+
+	// Eksekusi query UPDATE ke PostgreSQL
+	sqlStatement := `UPDATE packages SET status = $1 WHERE tracking_number = $2`
+	result, err := config.DB.Exec(sqlStatement, input.Status, packageID)
+
+	if err != nil {
+		fmt.Printf("Gagal update status: %v\n", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal update database"})
+		return
+	}
+
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Paket tidak ditemukan"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Status berhasil diperbarui!"})
+}
+
+// Struktur payload untuk menerima data dari React FE
+// ============================================================
+// === FUNGSI ADMIN: BULK ASSIGN (MASSAL) KE KURIR          ===
+// ============================================================
+func BulkAssignCourier(c *gin.Context) {
+	var input struct {
+		TrackingNumbers []string `json:"tracking_numbers"`
+		CourierID       int      `json:"courier_id"`
+	}
+
+	// 1. Tangkap payload dari React
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Data payload tidak valid!"})
+		return
+	}
+
+	// 2. Validasi
+	if len(input.TrackingNumbers) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Tidak ada paket yang dipilih!"})
+		return
+	}
+	if input.CourierID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Kurir belum dipilih!"})
+		return
+	}
+
+	// 3. Gunakan Transaksi DB agar aman (Kalau 1 gagal, gagal semua. Kalau sukses, sukses semua)
+	tx, err := config.DB.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memulai transaksi database"})
+		return
+	}
+
+	// 4. Update status paket satu per satu berdasarkan array resi yang dikirim FE
+	for _, resi := range input.TrackingNumbers {
+		_, err := tx.Exec(`UPDATE packages SET courier_id = $1, status = 'on_delivery' WHERE tracking_number = $2`, input.CourierID, resi)
+		if err != nil {
+			tx.Rollback() // Batalkan semua jika ada 1 yang error
+			fmt.Printf("Gagal bulk assign resi %s: %v\n", resi, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memperbarui resi: " + resi})
+			return
+		}
+	}
+
+	// 5. Simpan perubahan (Commit)
+	err = tx.Commit()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal menyimpan perubahan massal ke database"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("Sukses! %d paket telah diserahkan ke kurir.", len(input.TrackingNumbers))})
+}

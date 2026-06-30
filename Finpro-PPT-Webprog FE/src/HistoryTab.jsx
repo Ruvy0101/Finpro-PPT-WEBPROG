@@ -4,7 +4,7 @@ import { Search, Users, Map, Calendar, ChevronDown, X, History, CheckCheck, Tren
 import StatCard from './StatCard';
 import PODModal from './PODModal';
 import HistoryDetailModal from './HistoryDetailModal';
-import { isToday, isThisWeek, isThisMonth, fmtDate } from './helpers';
+import { isToday, isThisWeek, isThisMonth, fmtDate, fmtTime } from './helpers';
 
 export default function HistoryTab({ couriers }) {
   const [search, setSearch] = useState('');
@@ -174,7 +174,7 @@ export default function HistoryTab({ couriers }) {
                     <td className="py-3.5 px-4">
                       <span className="text-slate-700 font-bold text-[11px] block">{h.dateCompleted ? fmtDate(h.dateCompleted) : (h.time ? fmtDate(h.time) : '-')}</span>
                       <span className="text-slate-400 text-[10px]">
-                        {h.dateCompleted ? new Date(h.dateCompleted).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : (h.time ? new Date(h.time).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-')} WITA
+                        {h.dateCompleted ? fmtTime(h.dateCompleted) : (h.time ? fmtTime(h.time) : '-')}
                       </span>
                     </td>
                     <td className="py-3.5 px-4">

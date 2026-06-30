@@ -37,7 +37,9 @@ func SetupRouter() *gin.Engine {
 	// Manajemen Paket Kiriman (Admin)
 	router.POST("/api/packages", controllers.CreatePackage)
 	router.GET("/api/packages", controllers.GetAllPackages)
+	router.PUT("/api/packages/bulk-assign", controllers.BulkAssignCourier)
 	router.PUT("/api/packages/:id/assign", controllers.AssignCourier)
+	router.PUT("/api/packages/:id/status", controllers.AdminUpdatePackageStatus) // <-- TAMBAHKAN BARIS INI
 	router.DELETE("/api/packages/:id", controllers.DeletePackage)
 
 	// Manajemen Armada Kurir (Rute yang dihubungkan dengan form React Mas)

@@ -1,4 +1,12 @@
 // helpers.js
+
+// === Konfigurasi locale & timezone aplikasi ===
+// Satu sumber kebenaran untuk seluruh format tanggal/waktu di aplikasi (Dashboard,
+// Aktivitas Sistem, History Pengiriman, dst) supaya selalu konsisten WIB / Asia-Jakarta,
+// terlepas dari timezone perangkat/browser user.
+const APP_TIMEZONE = 'Asia/Jakarta';
+const APP_LOCALE = 'id-ID';
+
 export const initialCouriersBali = [
   { id: 1, name: 'Umar Syahdat', phone: '08123456789', status: 'Aktif', zone: 'Kuta', target: 25 },
   { id: 2, name: 'Imron', phone: '08771234567', status: 'Aktif', zone: 'Gatsu', target: 30 },
@@ -35,27 +43,57 @@ export const getStatusDot = (status) => {
 
 export const fmtDate = (iso) => {
   if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+  // Contoh hasil: "1 Jul 2026"
+  return new Date(iso).toLocaleDateString(APP_LOCALE, { day: 'numeric', month: 'short', year: 'numeric', timeZone: APP_TIMEZONE });
+};
+
+export const fmtFullDate = (iso) => {
+  if (!iso) return '—';
+  // Contoh hasil: "Rabu, 1 Juli 2026" (dipakai di Header Dashboard)
+  return new Date(iso).toLocaleDateString(APP_LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: APP_TIMEZONE });
+};
+
+export const fmtTime = (iso) => {
+  if (!iso) return '—';
+  // Contoh hasil: "14.35 WIB"
+  return new Date(iso).toLocaleTimeString(APP_LOCALE, { hour: '2-digit', minute: '2-digit', timeZone: APP_TIMEZONE }) + ' WIB';
 };
 
 export const fmtDateTime = (iso) => {
   if (!iso) return '—';
-  return new Date(iso).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleString(APP_LOCALE, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: APP_TIMEZONE });
 };
 
-export const isToday = (iso) => new Date(iso).toDateString() === new Date().toDateString();
+// Mengubah Date apapun jadi "kunci kalender" YYYY-MM-DD berdasarkan timezone Asia/Jakarta.
+// Dipakai supaya filter Hari Ini/Minggu Ini/Bulan Ini selalu ngikutin kalender WIB,
+// bukan timezone perangkat/browser user.
+const jakartaDateKey = (input) => {
+  const d = new Date(input);
+  if (isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: APP_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+};
+
+export const isToday = (iso) => {
+  const key = jakartaDateKey(iso);
+  return key !== null && key === jakartaDateKey(new Date());
+};
 
 export const isThisWeek = (iso) => {
-  const d = new Date(iso);
-  const now = new Date();
-  const startOfWeek = new Date(now);
-  startOfWeek.setDate(now.getDate() - now.getDay());
-  startOfWeek.setHours(0, 0, 0, 0);
-  return d >= startOfWeek && d <= now;
+  const key = jakartaDateKey(iso);
+  if (!key) return false;
+  const todayKey = jakartaDateKey(new Date());
+  // Bangun tanggal awal minggu (Minggu) berdasarkan kalender Asia/Jakarta hari ini
+  const [ty, tm, td] = todayKey.split('-').map(Number);
+  const todayLocalMidnight = new Date(ty, tm - 1, td);
+  const startOfWeek = new Date(todayLocalMidnight);
+  startOfWeek.setDate(todayLocalMidnight.getDate() - todayLocalMidnight.getDay());
+  const startKey = `${startOfWeek.getFullYear()}-${String(startOfWeek.getMonth() + 1).padStart(2, '0')}-${String(startOfWeek.getDate()).padStart(2, '0')}`;
+  return key >= startKey && key <= todayKey;
 };
 
 export const isThisMonth = (iso) => {
-  const d = new Date(iso);
-  const now = new Date();
-  return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  const key = jakartaDateKey(iso);
+  if (!key) return false;
+  const todayKey = jakartaDateKey(new Date());
+  return key.slice(0, 7) === todayKey.slice(0, 7); // bandingkan "YYYY-MM"
 };

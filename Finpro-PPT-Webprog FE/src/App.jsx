@@ -6,7 +6,7 @@ import logoTiki from './logotiki.png';
 import LiveTracking from './LiveTracking';
 
 // Import komponen-komponen yang sudah kita pecah tadi
-import { initialCouriersBali, generateHistory, getStatusStyle, getStatusDot } from './helpers';
+import { initialCouriersBali, generateHistory, getStatusStyle, getStatusDot, fmtFullDate as formatDate, fmtTime as formatTime } from './helpers';
 import StatCard from './StatCard';
 import HistoryTab from './HistoryTab';
 
@@ -46,9 +46,9 @@ export default function App() {
   const [updatePreview, setUpdatePreview] = useState(null);
 
   
-  
   const [bulkCourierId, setBulkCourierId] = useState('');
   const [bulkSelectedPackageIds, setBulkSelectedPackageIds] = useState([]);
+  const [selectedPackages, setSelectedPackages] = useState([]);
   const [searchResi, setSearchResi] = useState('');
   const [trackedPackage, setTrackedPackage] = useState(null);
   const [ongkirForm, setOngkirForm] = useState({ origin: '', dest: '', weight: 1 });
@@ -68,6 +68,14 @@ export default function App() {
   
   // Perhatiin ada "setSystemLogs"-nya sekarang:
   const [systemLogs, setSystemLogs] = useState([]);
+
+  // Jam live untuk Header Dashboard (Asia/Jakarta / WIB), tick tiap detik
+  // supaya tanggal & jam selalu ikut waktu perangkat tanpa perlu refresh halaman.
+  const [now, setNow] = useState(new Date());
+  useEffect(() => {
+    const clockTimer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(clockTimer);
+  }, []);
   
 
   // === DATA FETCHING ===
@@ -127,7 +135,7 @@ export default function App() {
         id: index,
         message: log.description,
         status: log.status,
-        time: new Date(log.time).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WITA'
+        time: formatTime(log.time) // pakai timezone Asia/Jakarta eksplisit, bukan timezone browser
       }));
       setSystemLogs(mappedLogs);
     } catch (error) {
@@ -206,39 +214,38 @@ export default function App() {
 
     // 1. Update Layar Web
     setPackages(packages.map(p => p.id === packageId ? { ...p, status: newStatus, courierId: newCourierId } : p));
-    if (newStatus === 'Selesai') addToHistory(updatePreview, newCourierId);
+    //if (newStatus === 'Selesai') addToHistory(updatePreview, newCourierId);
 
     try {
-      // 2. TEMBAK KE DATABASE GOLANG (Jika admin juga ganti kurirnya di form update)
       if (newCourierId) {
         await axios.put(`${BASE_URL}/api/packages/${packageId}/assign`, {
           courier_id: newCourierId
         });
       }
       
-      // CATATAN: Kalau kamu punya API buat update status, tembak juga di sini
-      // await axios.put(`${BASE_URL}/api/packages/${packageId}/status`, { status: newStatus });
+      // 1. Terjemahkan status UI ke status standar Backend
+      let backendStatus = newStatus;
+      if (newStatus === 'Pending di Hub') backendStatus = 'pending';
+      if (newStatus === 'Dalam Perjalanan') backendStatus = 'on_delivery';
+      if (newStatus === 'Selesai') backendStatus = 'delivered';
+      if (newStatus === 'DEX (Antar Ulang)') backendStatus = 'failed';
+
+      // 2. Buka komentar API ini (Arahkan ke route admin yang baru kita buat nanti)
+      await axios.put(`${BASE_URL}/api/packages/${packageId}/status`, { 
+        status: backendStatus 
+      });
 
       alert(`Status resi ${packageId} berhasil diperbarui di Sistem!`);
     } catch (error) {
       console.error("Gagal update:", error);
-      fetchPackagesFromDB(); // Kembalikan ke data asli jika gagal
+      fetchPackagesFromDB(); // Kembalikan data kalau gagal
     }
 
     setUpdateForm({ resi: '', status: 'Dalam Perjalanan', courierId: '' }); 
     setUpdatePreview(null);
   };
 
-  const handleBulkAssignPackages = (e) => {
-    e.preventDefault();
-    if (!bulkCourierId) return alert('Pilih kurir terlebih dahulu!');
-    if (bulkSelectedPackageIds.length === 0) return alert('Pilih minimal satu paket!');
-    const selectedCourier = couriers.find(c => c.id === parseInt(bulkCourierId));
-    setPackages(packages.map(p => bulkSelectedPackageIds.includes(p.id) ? { ...p, courierId: parseInt(bulkCourierId), status: 'Dalam Perjalanan' } : p));
-    alert(`Sukses! ${bulkSelectedPackageIds.length} paket diserahkan ke Kurir ${selectedCourier.name}.`);
-    setBulkSelectedPackageIds([]); setBulkCourierId('');
-  };
-
+  
   const handleToggleBulkPackageSelection = (id) => {
     setBulkSelectedPackageIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
   };
@@ -360,6 +367,55 @@ export default function App() {
     setOngkirResult({ regular: base, express: base + 12000 });
   };
 
+  // Fungsi mencentang satuan paket
+const handleSelectPackage = (trackingNumber) => {
+  setSelectedPackages((prev) =>
+    prev.includes(trackingNumber)
+      ? prev.filter((id) => id !== trackingNumber) // Hapus jika sudah ada (uncheck)
+      : [...prev, trackingNumber] // Tambah jika belum ada (check)
+  );
+};
+
+// Fungsi mencentang semua paket yang tampil di tabel sekaligus
+const handleSelectAllPackages = (allPackagesInTable) => {
+  if (selectedPackages.length === allPackagesInTable.length) {
+    setSelectedPackages([]); // Kosongkan semua
+  } else {
+    setSelectedPackages(allPackagesInTable.map((p) => p.tracking_number)); // Centang semua resi
+  }
+};
+
+// Fungsi mengirim data bulk assign ke Go Backend
+const handleBulkAssignPackages = async (e) => {
+  e.preventDefault();
+  
+  if (!bulkCourierId) return alert('Pilih kurir terlebih dahulu!');
+  if (bulkSelectedPackageIds.length === 0) return alert('Pilih minimal satu paket!');
+
+  try {
+    // 1. Tembak API Backend Golang
+    const response = await axios.put(`${BASE_URL}/api/packages/bulk-assign`, {
+      tracking_numbers: bulkSelectedPackageIds, // Memakai state dari form checklist
+      courier_id: parseInt(bulkCourierId),
+    });
+
+    alert(response.data.message);
+    
+    // 2. Bersihkan form
+    setBulkSelectedPackageIds([]); 
+    setBulkCourierId('');
+    
+    // 3. TARIK ULANG DATA DARI DB! (Ini mencegah data mantul ke awal)
+    fetchPackagesFromDB(); 
+
+  } catch (error) {
+    console.error("Gagal melakukan bulk assign:", error);
+    alert(error.response?.data?.error || "Terjadi kesalahan sistem saat bulk assign.");
+    // Kembalikan ke data asli jika gagal
+    fetchPackagesFromDB();
+  }
+};
+
   // Helper variables for UI
   const courierPackages = selectedCourierDetail ? packages.filter(p => p.courierId === selectedCourierDetail.id) : [];
   const totalPackage = courierPackages.length;
@@ -433,7 +489,7 @@ export default function App() {
             </div>
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3.5 py-2 rounded-xl">
               <Clock size={12} className="text-blue-500" />
-              <span className="text-[11px] font-bold text-slate-600">Rabu, 10 Jun 2026 · WITA</span>
+              <span className="text-[11px] font-bold text-slate-600">{formatDate(now)} • WIB</span>
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse ml-1" />
             </div>
           </header>
@@ -1287,7 +1343,7 @@ export default function App() {
               <MapPin size={11} className="text-blue-300" /> Distribusi Last-Mile · Area Bali
             </div>
             <h1 className="text-5xl sm:text-6xl lg:text-7xl font-black tracking-tight leading-[1.04]">
-              Kirim Cepat,<br />
+              Kirim Cepat<br />
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-cyan-300">Tepat Waktu.</span>
             </h1>
             <p className="text-slate-300 text-sm sm:text-base font-medium leading-relaxed max-w-lg">
