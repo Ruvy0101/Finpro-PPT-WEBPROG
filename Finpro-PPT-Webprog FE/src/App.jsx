@@ -37,15 +37,12 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState('home'); // 'home' | 'tentang' | 'syarat' | 'privasi'
   const [showAdminLogin, setShowAdminLogin] = useState(false);
   const [adminCreds, setAdminCreds] = useState({ username: '', password: '' });
-
   const [packages, setPackages] = useState([]);
   const [couriers, setCouriers] = useState(initialCouriersBali);
-  
+  const [namaStateBaru, setNamaStateBaru] = useState(0);
   const [newCourier, setNewCourier] = useState({ name: '', phone: '', zone: '', email: '', password: '' });
   const [updateForm, setUpdateForm] = useState({ resi: '', status: 'Dalam Perjalanan', courierId: '' });
   const [updatePreview, setUpdatePreview] = useState(null);
-
-  
   const [bulkCourierId, setBulkCourierId] = useState('');
   const [bulkSelectedPackageIds, setBulkSelectedPackageIds] = useState([]);
   const [selectedPackages, setSelectedPackages] = useState([]);
@@ -53,9 +50,9 @@ export default function App() {
   const [trackedPackage, setTrackedPackage] = useState(null);
   const [ongkirForm, setOngkirForm] = useState({ origin: '', dest: '', weight: 1 });
   const [ongkirResult, setOngkirResult] = useState(null);
-  
   const [selectedPackageDetail, setSelectedPackageDetail] = useState(null);
   const [selectedCourierDetail, setSelectedCourierDetail] = useState(null);
+  const [cities, setCities] = useState([]);
   const [newPackage, setNewPackage] = useState({ id: '', customer: '', item: '', origin: 'Cabang Teuku Umar', destination: '', weight: '1.0 Kg' });
   
   // Ini yang kelupaan lu masukin:
@@ -111,7 +108,6 @@ export default function App() {
   };
 
   
-
   const fetchCouriersFromDB = async () => {
     try {
       const response = await axios.get(`${BASE_URL}/api/couriers`);
@@ -147,6 +143,7 @@ export default function App() {
     fetchPackagesFromDB();
     fetchCouriersFromDB();
     fetchDashboardData(); 
+    fetchCities();
 
     const intervalLiveTracking = setInterval(() => {
       fetchPackagesFromDB();
@@ -167,6 +164,17 @@ export default function App() {
       alert('Username atau password salah!'); 
     }
   };
+
+  const fetchCities = async () => {
+  try {
+    const response = await axios.get(`${BASE_URL}/api/public/cities`);
+    // Mengambil array kota dari struktur JSON bawaan RajaOngkir
+    const cityData = response.data.rajaongkir.results;
+    setCities(cityData);
+  } catch (error) {
+    console.error("Gagal mengambil data kota:", error);
+  }
+};
 
   const handleLogout = () => { 
     setIsLoggedIn(false); setUserRole('guest'); 
@@ -360,11 +368,33 @@ export default function App() {
     }, tab ? 100 : 0);
   };
 
-  const handleCalcOngkir = (e) => {
+  const handleCalcOngkir = async (e) => {
     e.preventDefault();
     if (!ongkirForm.origin || !ongkirForm.dest) return;
-    const base = ongkirForm.weight * 8000;
-    setOngkirResult({ regular: base, express: base + 12000 });
+
+    try {
+      // 1. Tembak API Backend Golang yang sudah berisi Jarak Dummy
+      const response = await axios.post(`${BASE_URL}/api/public/shipping-cost`, {
+        origin: ongkirForm.origin.toString(),
+        destination: ongkirForm.dest.toString(),
+        weight: parseFloat(ongkirForm.weight) * 1000, // Ubah KG ke Gram karena backend butuh format Gram
+        courier: "tiki"
+      });
+
+      // 2. Ambil harga ongkir dari respons JSON Backend (Fallback Darurat)
+      const dataRajaOngkir = response.data.rajaongkir.results[0];
+      const hargaBackend = dataRajaOngkir.costs[0].cost[0].value;
+      
+      // 3. Masukkan harga dari Golang ke UI React
+      setOngkirResult({ 
+        regular: hargaBackend, 
+        express: hargaBackend + 12000 // Simulasi nambah 12rb untuk layanan express
+      });
+
+    } catch (error) {
+      console.error("Gagal menghitung ongkir:", error);
+      alert("Gagal terhubung ke Server Golang! Pastikan go run main.go sudah menyala.");
+    }
   };
 
   // Fungsi mencentang satuan paket
@@ -1122,7 +1152,7 @@ const handleBulkAssignPackages = async (e) => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {[
                   { icon: <Truck size={16} />, name: 'Regular Service (REG)', desc: 'Pengiriman standar dengan estimasi 2–7 hari kerja ke seluruh Indonesia.', color: 'bg-slate-100 text-slate-600' },
-                  { icon: <Zap size={16} />, name: 'Over Night Service (ONS)', desc: 'Jaminan tiba keesokan harinya untuk kota-kota dengan layanan ONS.', color: 'bg-blue-100 text-blue-600' },
+                  { icon: <Zap size={16} />, name: 'Fastest Service (ONS)', desc: 'Jaminan tiba keesokan harinya untuk kota-kota dengan layanan ONS.', color: 'bg-blue-100 text-blue-600' },
                   { icon: <Package size={16} />, name: 'Economy Service (ECO)', desc: 'Pilihan hemat untuk pengiriman non-urgent dengan tarif lebih terjangkau.', color: 'bg-emerald-100 text-emerald-600' },
                   { icon: <MapPin size={16} />, name: 'Same Day Service (SDS)', desc: 'Pengiriman dalam hari yang sama untuk wilayah lokal Denpasar & sekitarnya.', color: 'bg-amber-100 text-amber-600' },
                 ].map(({ icon, name, desc, color }) => (
@@ -1676,49 +1706,81 @@ const handleBulkAssignPackages = async (e) => {
                 </div>
                 <form onSubmit={handleCalcOngkir} className="max-w-2xl mx-auto bg-slate-50/70 border border-slate-200/70 p-6 rounded-2xl space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {[
-                      { icon: <Map size={15} />, ph: 'Kota/Cabang asal', val: ongkirForm.origin, cb: v => setOngkirForm({ ...ongkirForm, origin: v }) },
-                      { icon: <MapPin size={15} />, ph: 'Kota/Cabang tujuan', val: ongkirForm.dest, cb: v => setOngkirForm({ ...ongkirForm, dest: v }) },
-                    ].map(({ icon, ph, val, cb }, i) => (
-                      <div key={i} className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">{icon}</div>
-                        <input type="text" placeholder={ph} className="w-full bg-white border border-slate-200 rounded-xl py-3.5 pl-11 pr-4 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-50 transition-all placeholder:font-normal placeholder:text-slate-400" value={val} onChange={e => cb(e.target.value)} required />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex flex-col sm:flex-row gap-4">
-                    <div className="relative flex-1">
-                      <Package size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input type="number" min="1" placeholder="Berat" className="w-full bg-white border border-slate-200 rounded-xl py-3.5 pl-11 pr-12 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-50 transition-all placeholder:font-normal placeholder:text-slate-400" value={ongkirForm.weight} onChange={e => setOngkirForm({ ...ongkirForm, weight: parseInt(e.target.value) || 1 })} />
-                      <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400">KG</span>
-                    </div>
-                    <button type="submit" className="sm:w-40 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white font-black py-3.5 rounded-xl text-sm tracking-wide transition-all shadow-md flex justify-center items-center gap-2">
-                      Hitung <ArrowRight size={15} />
-                    </button>
-                  </div>
-                </form>
-                {ongkirResult && (
-                  <div className="max-w-2xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
-                    <div className="bg-white border-2 border-slate-100 rounded-2xl p-6 hover:border-slate-200 transition-all">
-                      <div className="flex items-center gap-2 mb-3"><Truck size={14} className="text-slate-500" /><p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">Reguler Service</p></div>
-                      <h4 className="text-2xl font-black text-slate-900">Rp {ongkirResult.regular.toLocaleString()}</h4>
-                      <p className="text-xs text-slate-500 font-medium mt-2">Estimasi 5-6 Hari Kerja.</p>
-                    </div>
-                    <div className="bg-gradient-to-br from-blue-600 to-blue-800 border-2 border-blue-500 rounded-2xl p-6 shadow-[0_12px_30px_-8px_rgba(37,99,235,0.4)] relative overflow-hidden sm:-translate-y-1">
-                      <div className="absolute top-0 right-0 bg-yellow-400 text-yellow-950 text-[9px] font-black px-3 py-1.5 rounded-bl-2xl uppercase flex items-center gap-1"><Zap size={11} /> Tercepat</div>
-                      <div className="relative z-10">
-                        <div className="flex items-center gap-2 mb-3"><Clock size={14} className="text-blue-200" /><p className="text-[11px] font-black text-blue-200 uppercase tracking-wider">Over Night Service</p></div>
-                        <h4 className="text-2xl font-black text-white">Rp {ongkirResult.express.toLocaleString()}</h4>
-                        <p className="text-xs text-blue-200 font-medium mt-2">Garansi tiba 1-3 Hari Kerja.</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
+  {/* Dropdown Kota Asal */}
+  <div className="relative">
+    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+      <Map size={15} />
+    </div>
+    <select 
+      className="w-full bg-white border border-slate-200 rounded-xl py-3.5 pl-11 pr-4 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-50 transition-all appearance-none cursor-pointer"
+      value={ongkirForm.origin}
+      onChange={e => setOngkirForm({ ...ongkirForm, origin: e.target.value })}
+      required
+    >
+      <option value="" disabled>— Pilih Kota/Cabang Asal —</option>
+      {cities.map(city => (
+        <option key={city.city_id} value={city.city_id}>
+          {city.type} {city.city_name} ({city.province})
+        </option>
+      ))}
+    </select>
+  </div>
+
+  {/* Dropdown Kota Tujuan */}
+  <div className="relative">
+    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+      <MapPin size={15} />
+    </div>
+    <select 
+      className="w-full bg-white border border-slate-200 rounded-xl py-3.5 pl-11 pr-4 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-50 transition-all appearance-none cursor-pointer"
+      value={ongkirForm.dest}
+      onChange={e => setOngkirForm({ ...ongkirForm, dest: e.target.value })}
+      required
+    >
+      <option value="" disabled>— Pilih Kota/Cabang Tujuan —</option>
+      {cities.map(city => (
+        <option key={city.city_id} value={city.city_id}>
+          {city.type} {city.city_name} ({city.province})
+        </option>
+      ))}
+    </select>
+  </div>
+</div>
+
+<div className="flex flex-col sm:flex-row gap-4 mt-4">
+  <div className="relative flex-1">
+    <Package size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+    <input type="number" min="1" placeholder="Berat" className="w-full bg-white border border-slate-200 rounded-xl py-3.5 pl-11 pr-12 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-50 transition-all placeholder:font-normal placeholder:text-slate-400" value={ongkirForm.weight} onChange={e => setOngkirForm({ ...ongkirForm, weight: parseInt(e.target.value) || 1 })} />
+    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400">KG</span>
+  </div>
+  <button type="submit" className="sm:w-40 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white font-black py-3.5 rounded-xl text-sm tracking-wide transition-all shadow-md flex justify-center items-center gap-2">
+    Hitung <ArrowRight size={15} />
+  </button>
+</div>
+</form>
+
+{ongkirResult && (
+  <div className="max-w-2xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
+    <div className="bg-white border-2 border-slate-100 rounded-2xl p-6 hover:border-slate-200 transition-all">
+      <div className="flex items-center gap-2 mb-3"><Truck size={14} className="text-slate-500" /><p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">Reguler Service</p></div>
+      <h4 className="text-2xl font-black text-slate-900">Rp {ongkirResult.regular.toLocaleString()}</h4>
+      <p className="text-xs text-slate-500 font-medium mt-2">Estimasi 5-6 Hari Kerja.</p>
+    </div>
+    <div className="bg-gradient-to-br from-blue-600 to-blue-800 border-2 border-blue-500 rounded-2xl p-6 shadow-[0_12px_30px_-8px_rgba(37,99,235,0.4)] relative overflow-hidden sm:-translate-y-1">
+      <div className="absolute top-0 right-0 bg-yellow-400 text-yellow-950 text-[9px] font-black px-3 py-1.5 rounded-bl-2xl uppercase flex items-center gap-1"><Zap size={11} /> Tercepat</div>
+      <div className="relative z-10">
+        <div className="flex items-center gap-2 mb-3"><Clock size={14} className="text-blue-200" /><p className="text-[11px] font-black text-blue-200 uppercase tracking-wider">Fastest Service</p></div>
+        <h4 className="text-2xl font-black text-white">Rp {ongkirResult.express.toLocaleString()}</h4>
+        <p className="text-xs text-blue-200 font-medium mt-2">Garansi tiba 1-3 Hari Kerja.</p>
+      </div>
+    </div>
+  </div>
+)}
+</div>
+)}
+</div>
+</div>
+</section>
 
       {/* Keunggulan */}
       <section className="bg-white border-y border-slate-200/70 py-20 w-full">

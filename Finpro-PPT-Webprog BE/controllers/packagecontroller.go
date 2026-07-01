@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -295,4 +296,55 @@ func BulkAssignCourier(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("Sukses! %d paket telah diserahkan ke kurir.", len(input.TrackingNumbers))})
+}
+
+// ============================================================
+// === FUNGSI MENGAMBIL 500+ KOTA DARI RAJAONGKIR (ANTI-BADAI) ===
+// ============================================================
+func GetCities(c *gin.Context) {
+	apiKey := "MASUKKAN_API_KEY_ANDA_DISINI"
+
+	req, _ := http.NewRequest("GET", "https://api.rajaongkir.com/starter/city", nil)
+	req.Header.Add("key", apiKey)
+
+	// KITA BATASI WAKTU TUNGGU! Maksimal 5 detik. Kalau lebih dari itu, anggap gagal/timeout.
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+	}
+
+	res, err := client.Do(req)
+
+	// Jika koneksi sukses DAN RajaOngkir membalas dengan status 200 (OK)
+	if err == nil && res.StatusCode == http.StatusOK {
+		defer res.Body.Close()
+		var result map[string]interface{}
+		if errDecode := json.NewDecoder(res.Body).Decode(&result); errDecode == nil {
+			c.JSON(http.StatusOK, result)
+			return // Keluar dari fungsi, sukses!
+		}
+	}
+
+	// ========================================================================
+	// JIKA ERROR / TIMEOUT (Internet jelek, API Down, atau Diblokir),
+	// KITA GUNAKAN DATA DARURAT INI AGAR FRONTEND TIDAK ERROR (BLANK).
+	// ========================================================================
+	fmt.Println("⚠️ [WARNING] Gagal akses RajaOngkir. Menggunakan Data Kota Darurat!")
+
+	// Simulasi respons JSON persis seperti format asli RajaOngkir
+	fallbackData := map[string]interface{}{
+		"rajaongkir": map[string]interface{}{
+			"results": []map[string]interface{}{
+				{"city_id": "114", "province": "Bali", "type": "Kota", "city_name": "Denpasar"},
+				{"city_id": "17", "province": "Bali", "type": "Kabupaten", "city_name": "Badung"},
+				{"city_id": "128", "province": "Bali", "type": "Kabupaten", "city_name": "Gianyar"},
+				{"city_id": "447", "province": "Bali", "type": "Kabupaten", "city_name": "Tabanan"},
+				{"city_id": "161", "province": "Bali", "type": "Kabupaten", "city_name": "Jembrana"},
+				{"city_id": "152", "province": "DKI Jakarta", "type": "Kota", "city_name": "Jakarta Pusat"},
+				{"city_id": "444", "province": "Jawa Timur", "type": "Kota", "city_name": "Surabaya"},
+				{"city_id": "278", "province": "Nusa Tenggara Barat (NTB)", "type": "Kota", "city_name": "Mataram"},
+			},
+		},
+	}
+
+	c.JSON(http.StatusOK, fallbackData)
 }

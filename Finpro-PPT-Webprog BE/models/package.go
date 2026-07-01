@@ -37,8 +37,10 @@ type UpdateStatusInput struct {
 
 // Format untuk menerima data cek ongkir
 type ShippingCostInput struct {
-	Destination string  `json:"destination" binding:"required"`
-	Weight      float64 `json:"weight" binding:"required"`
+	Origin      string `json:"origin"`      // ID Kota Asal (cth: "114" untuk Denpasar)
+	Destination string `json:"destination"` // ID Kota Tujuan (cth: "152" untuk Jakarta Barat)
+	Weight      int    `json:"weight"`      // Berat dalam GRAM (RajaOngkir pakai gram)
+	Courier     string `json:"courier"`     // Kode kurir: "tiki", "jne", "pos"
 }
 
 // Format untuk menerima data klaim barang rusak

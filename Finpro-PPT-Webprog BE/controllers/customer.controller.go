@@ -4,8 +4,16 @@ import (
 	"Finpro-PPT-Webprog/config"
 	"Finpro-PPT-Webprog/models"
 	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
+
+	// package lainnya...
 
 	"github.com/gin-gonic/gin"
 )
@@ -81,6 +89,7 @@ func CheckTracking(c *gin.Context) {
 }
 
 // === 2. FITUR CEK ONGKIR & ESTIMASI ===
+
 func CheckShippingCost(c *gin.Context) {
 	var input models.ShippingCostInput
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -88,18 +97,113 @@ func CheckShippingCost(c *gin.Context) {
 		return
 	}
 
-	// Logika tarif sederhana (Misal: per kg Rp 10.000 ke seluruh Bali)
-	// Kamu bisa kembangkan ini menggunakan kondisi jangkauan wilayah wilayah Bali nanti
-	baseTariff := 10000.0
-	totalCost := input.Weight * baseTariff
-	estimasi := "1-2 Hari (Reguler TIKI Bali)"
+	// 1. Siapkan data untuk dikirim ke RajaOngkir (Format x-www-form-urlencoded)
+	data := url.Values{}
+	data.Set("origin", input.Origin)
+	data.Set("destination", input.Destination)
+	data.Set("weight", strconv.Itoa(input.Weight))
+	data.Set("courier", input.Courier)
 
-	c.JSON(http.StatusOK, gin.H{
-		"destination":   input.Destination,
-		"weight":        input.Weight,
-		"shipping_cost": totalCost,
-		"estimation":    estimasi,
-	})
+	// 2. Buat HTTP Request ke RajaOngkir
+	req, err := http.NewRequest("POST", "https://api.rajaongkir.com/starter/cost", strings.NewReader(data.Encode()))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membuat request"})
+		return
+	}
+
+	// 3. Tambahkan Header API Key RajaOngkir milikmu
+	req.Header.Add("key", "API_KEY_RAJAONGKIR_KAMU") // <-- PASTIKAN ISI API KEY DISINI
+	req.Header.Add("content-type", "application/x-www-form-urlencoded")
+
+	// 4. Eksekusi Request DENGAN TIMEOUT (Jaring Pengaman)
+	client := &http.Client{
+		Timeout: 2 * time.Second, // Batasi 5 detik agar server Go tidak crash
+	}
+	res, err := client.Do(req)
+
+	// 5. JIKA KONEKSI SUKSES KE RAJAONGKIR (Internet Lancar & Tidak Diblokir)
+	if err == nil && res.StatusCode == http.StatusOK {
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		var result map[string]interface{}
+		json.Unmarshal(body, &result)
+		c.JSON(http.StatusOK, result)
+		return // Selesai, keluar dari fungsi
+	}
+
+	// ========================================================================
+	// 6. JIKA TIMEOUT / ERROR -> MASUK LOGIKA SIMULASI JARAK (FALLBACK DUMMY)
+	// ========================================================================
+	fmt.Println("⚠️ [WARNING] Gagal akses /cost RajaOngkir. Menggunakan Simulasi Jarak Lokal!")
+
+	// Konversi gram ke Kg
+	weightInKg := float64(input.Weight) / 1000.0
+	if weightInKg < 1.0 {
+		weightInKg = 1.0 // Minimal dihitung 1 Kg
+	}
+
+	tarifDasarPerKg := 15000.0
+	biayaJarak := 0.0
+	estimasiWaktu := "2-3 Hari"
+
+	// --- TRIK JARAK DUMMY DINAMIS ---
+	// Ubah string ID Kota ke angka integer
+	originID, _ := strconv.Atoi(input.Origin)
+	destID, _ := strconv.Atoi(input.Destination)
+
+	// Cari selisih angka antara kota asal dan tujuan (absolut)
+	selisihID := originID - destID
+	if selisihID < 0 {
+		selisihID = -selisihID // Ubah minus jadi plus
+	}
+
+	// Logika Dummy:
+	if selisihID == 0 {
+		// Jika asal dan tujuan sama persis
+		biayaJarak = 5000.0
+		estimasiWaktu = "1 Hari"
+	} else {
+		// Semakin jauh selisih ID kotanya, semakin mahal harganya secara otomatis
+		// Contoh: Selisih ID 30 * 400 = 12000 + 15000 = 27000
+		biayaJarak = float64(selisihID*400) + 15000.0
+
+		// Ubah-ubah hari secara dummy berdasarkan selisih
+		if selisihID > 100 {
+			estimasiWaktu = "4-5 Hari"
+		} else {
+			estimasiWaktu = "2-3 Hari"
+		}
+	}
+
+	// Total akhir = (Berat x Tarif Dasar) + Biaya Jarak Dummy
+	totalOngkir := (weightInKg * tarifDasarPerKg) + biayaJarak
+
+	// 7. Buat format JSON darurat yang struktur datanya mirip persis dengan RajaOngkir
+	fallbackCostData := map[string]interface{}{
+		"rajaongkir": map[string]interface{}{
+			"results": []map[string]interface{}{
+				{
+					"code": input.Courier,
+					"name": "Simulasi Kurir Darurat",
+					"costs": []map[string]interface{}{
+						{
+							"service":     "REG (Simulasi)",
+							"description": "Layanan Reguler Darurat",
+							"cost": []map[string]interface{}{
+								{
+									"value": totalOngkir,
+									"etd":   estimasiWaktu,
+									"note":  "",
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	c.JSON(http.StatusOK, fallbackCostData)
 }
 
 // === 3. FITUR KLAIM BARANG RUSAK ===

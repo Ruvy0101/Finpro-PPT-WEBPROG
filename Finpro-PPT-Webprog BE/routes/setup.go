@@ -33,6 +33,7 @@ func SetupRouter() *gin.Engine {
 	router.GET("/api/public/track/:tracking_number", controllers.CheckTracking)
 	router.POST("/api/public/shipping-cost", controllers.CheckShippingCost)
 	router.POST("/api/public/claims", controllers.CreateClaim)
+	router.GET("/api/public/cities", controllers.GetCities)
 
 	// Manajemen Paket Kiriman (Admin)
 	router.POST("/api/packages", controllers.CreatePackage)
